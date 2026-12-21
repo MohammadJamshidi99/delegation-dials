@@ -49,6 +49,7 @@ export function activate(context: vscode.ExtensionContext): void {
   let override: Level | null = context.workspaceState.get<Level | null>(OVERRIDE_KEY, null);
   let lastDecision: Decision | null = null;
   let running = false;
+  let currentProvider: OpenAICompatibleProvider | null = null;
 
   // The last workspace code file the developer focused. Focusing the Output panel,
   // a diff view or a settings page should not blank the dial, so those are ignored.
@@ -121,7 +122,13 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('delegationDials.runTask', async () => {
       if (running) {
-        vscode.window.showWarningMessage('The agent is already working on a task.');
+        const choice = await vscode.window.showWarningMessage('The agent is already working on a task.', 'Stop it');
+        if (choice === 'Stop it') {
+          currentProvider?.cancel();
+          running = false;
+          out.appendLine('✗ Stopped by the developer.');
+          logger.log('task_cancelled_by_user');
+        }
         return;
       }
       const task = await vscode.window.showInputBox({
@@ -135,10 +142,11 @@ export function activate(context: vscode.ExtensionContext): void {
       lastDecision = decision;
       statusBar.update(decision, file);
 
-      const baseUrl = cfg().get<string>('provider.baseUrl', 'http://localhost:11434/v1');
+      const baseUrl = cfg().get<string>('provider.baseUrl', 'http://127.0.0.1:11434/v1');
       const model = cfg().get<string>('provider.model', 'qwen2.5-coder:7b');
       const apiKey = await context.secrets.get(SECRET_KEY);
       const provider = new OpenAICompatibleProvider(baseUrl, model, apiKey);
+      currentProvider = provider;
       const ui = new VSCodeAgentUI(out, ws, proposed);
 
       out.show(true);
@@ -146,14 +154,38 @@ export function activate(context: vscode.ExtensionContext): void {
       decision.reasons.forEach((r) => out.appendLine(`  · ${r}`));
 
       running = true;
+      out.appendLine(`Model: ${model} at ${baseUrl}`);
       try {
-        const res = await runAgent(task, decision, file, { provider, workspace: ws, ui, logger, fading });
-        out.appendLine(
-          `━━ ${res.status} · ${res.editsApplied} edit(s) applied, ${res.editsRejected} rejected, ${res.checksAsked} check(s) ━━`,
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `Delegation Dials · level ${decision.level}`,
+            cancellable: true,
+          },
+          async (progress, token) => {
+            token.onCancellationRequested(() => {
+              provider.cancel();
+              logger.log('task_cancelled_by_user');
+            });
+            // Mirror agent progress into the notification so it never looks frozen.
+            const progressUi = Object.assign(Object.create(Object.getPrototypeOf(ui)), ui, {
+              progress: (text: string) => {
+                ui.progress(text);
+                progress.report({ message: text });
+              },
+            });
+            progress.report({ message: 'Waiting for the model (the first reply can take a minute)…' });
+            const res = await runAgent(task, decision, file, { provider, workspace: ws, ui: progressUi, logger, fading });
+            out.appendLine(
+              `━━ ${res.status} · ${res.editsApplied} edit(s) applied, ${res.editsRejected} rejected, ${res.checksAsked} check(s) ━━`,
+            );
+          },
         );
       } catch (err: any) {
-        logger.log('error', { message: String(err?.message ?? err).slice(0, 200) });
-        vscode.window.showErrorMessage(`Delegation Dials: ${err?.message ?? err}`);
+        const message = String(err?.message ?? err);
+        logger.log('error', { message: message.slice(0, 200) });
+        out.appendLine(`✗ ${message}`);
+        if (message !== 'Cancelled.') vscode.window.showErrorMessage(`Delegation Dials: ${message}`);
       } finally {
         running = false;
         void refresh();

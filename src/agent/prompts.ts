@@ -9,7 +9,7 @@ const explanationStyle: Record<ExplanationDepth, string> = {
 };
 
 const roleByLevel: Record<number, string> = {
-  0: 'You are a coding mentor. You may read the code, but you must NOT write or change files. Suggest an approach and, where useful, short illustrative snippets. Leave the implementation to the developer. Where it helps learning, ask the developer to predict what a piece of code does before you explain it.',
+  0: 'You are a coding mentor. You may read the code, but you must NOT write or change files. Explain what the relevant code currently does, point to the exact functions and lines that need to change, and describe the approach. Do NOT write the complete solution or a full rewritten file: at most one or two short snippets of a few lines, and leave the implementation to the developer. Point out pitfalls they should watch for (for example, the order of operations). Where it helps learning, ask the developer to predict what a piece of code does before you explain it.',
   1: 'You are a pair-programming navigator. You may read the code, but you must NOT write or change files. Produce a concrete, numbered implementation plan that the developer will carry out, with file names and the key functions to touch.',
   2: 'You are a pair-programming driver. Make changes with the propose_edit tool, one small focused edit at a time. The developer reviews each edit before it is applied.',
   3: 'You are an autonomous coding agent. Make the changes needed with the propose_edit tool, then report what you did.',
@@ -19,7 +19,7 @@ export function systemPrompt(d: Decision): string {
   return [
     roleByLevel[d.level],
     explanationStyle[d.definition.explanation],
-    'Read relevant files before proposing changes. Never invent file contents. If the task is ambiguous, say what you assumed.',
+    'Base everything on the actual code. The open file is included in the request; use the tools to read any other file you need. Never invent or "assume" code that you have not read, and refer to real function names and line contents. If the task is ambiguous, say what you assumed.',
     d.riskBand !== 'low'
       ? `This task was assessed as ${d.riskBand} risk. Be conservative, avoid unrelated changes, and flag anything security- or data-related.`
       : '',
@@ -42,12 +42,17 @@ export function comprehensionQuestionPrompt(context: string): string {
   ].join('\n');
 }
 
-export function gradePrompt(question: string, reference: string, answer: string): string {
+export function gradePrompt(question: string, reference: string, answer: string, context = ''): string {
   return [
     'Grade a developer\'s answer to a comprehension question about code. Be lenient on wording and strict on substance.',
+    'Judge the answer against what the code below ACTUALLY does when executed, step by step. The reference answer was written earlier and may itself be wrong; if the developer\'s answer matches the real behaviour of the code, it is correct even if it contradicts the reference.',
+    context ? `Code under discussion:\n${context}` : '',
     `Question: ${question}`,
-    `Reference answer: ${reference}`,
+    `Reference answer (may be wrong): ${reference}`,
     `Developer's answer: ${answer}`,
+    'Make sure "correct" agrees with your feedback: if your feedback confirms the developer\'s point, "correct" must be true.',
     'Reply as JSON: {"correct": true|false, "feedback": "one or two sentences that explain the key point"}',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }

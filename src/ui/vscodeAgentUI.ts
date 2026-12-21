@@ -102,8 +102,15 @@ export class VSCodeAgentUI implements AgentUI {
     });
   }
 
-  async showFeedback(correct: boolean, feedback: string): Promise<void> {
+  async showFeedback(correct: boolean, feedback: string, canDispute: boolean): Promise<boolean> {
     this.out.appendLine(`${correct ? '✓' : '•'} ${feedback}`);
-    await vscode.window.showInformationMessage(`${correct ? '✓ Right.' : 'Worth a second look:'} ${feedback}`);
+    const disputeLabel = correct ? 'Actually, I was wrong' : 'I think my answer was right';
+    const choice = await vscode.window.showInformationMessage(
+      `${correct ? '✓ Right.' : 'Worth a second look:'} ${feedback}`,
+      ...(canDispute ? [disputeLabel] : []),
+    );
+    const disputed = choice === disputeLabel;
+    if (disputed) this.out.appendLine('  ↳ You disputed the grading; your verdict counts and the dispute is logged.');
+    return disputed;
   }
 }

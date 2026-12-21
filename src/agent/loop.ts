@@ -4,7 +4,7 @@ import { runComprehensionCheck } from '../scaffolding/comprehensionCheck';
 import { PlanResponse, runPlanGate } from '../scaffolding/planGate';
 import { EventLogger } from '../telemetry/logger';
 import { systemPrompt } from './prompts';
-import { ChatMessage, LLMProvider, ToolDef } from './provider';
+import { ChatMessage, LLMProvider, ToolCall, ToolDef } from './provider';
 import { prepareEdit, ProposedEdit, readOnlyTools, toolsFor, WorkspaceAccess } from './tools';
 
 /** Everything the agent needs from the editor. Implemented in src/ui/vscodeAgentUI.ts. */
@@ -15,7 +15,8 @@ export interface AgentUI {
   reviewEdit(edit: ProposedEdit): Promise<{ accepted: boolean; feedback?: string }>;
   applyEdit(edit: ProposedEdit): Promise<void>;
   askQuestion(question: string): Promise<string | undefined>;
-  showFeedback(correct: boolean, feedback: string): Promise<void>;
+  /** Show grading feedback. Resolves to true if the developer disputes the verdict. */
+  showFeedback(correct: boolean, feedback: string, canDispute: boolean): Promise<boolean>;
 }
 
 export interface AgentDeps {
@@ -35,6 +36,7 @@ export interface AgentOutcome {
 
 const MAX_STEPS = 20;
 const MAX_TOOL_OUTPUT = 12000;
+const MAX_CONTEXT_FILE = 6000;
 
 export async function runAgent(task: string, decision: Decision, contextFile: string | null, deps: AgentDeps): Promise<AgentOutcome> {
   const { provider, workspace, ui, logger, fading } = deps;
@@ -53,9 +55,21 @@ export async function runAgent(task: string, decision: Decision, contextFile: st
     reviewEachEdit: decision.reviewEachEdit,
   });
 
+  // Ground the agent in the code the developer is looking at, so it does not have to
+  // guess (small local models often skip reading files and invent their contents).
+  let userMessage = task;
+  if (contextFile) {
+    const content = await workspace.readFile(contextFile);
+    userMessage +=
+      content !== null
+        ? `\n\nThe developer has ${contextFile} open. Its current content:\n\`\`\`\n${content.slice(0, MAX_CONTEXT_FILE)}${
+            content.length > MAX_CONTEXT_FILE ? '\n… (truncated; use read_file for the rest)' : ''
+          }\n\`\`\``
+        : `\n\n(The developer currently has ${contextFile} open.)`;
+  }
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt(decision) },
-    { role: 'user', content: contextFile ? `${task}\n\n(The developer currently has ${contextFile} open.)` : task },
+    { role: 'user', content: userMessage },
   ];
 
   const check = async (file: string, context: string) => {
@@ -63,9 +77,16 @@ export async function runAgent(task: string, decision: Decision, contextFile: st
     const p = fading.probability(file, base);
     if (!fading.shouldAsk(file, base)) return;
     outcome.checksAsked++;
-    const res = await runComprehensionCheck(provider, context, (q) => ui.askQuestion(q), (c, f) => ui.showFeedback(c, f));
+    const res = await runComprehensionCheck(provider, context, (q) => ui.askQuestion(q), (c, f, d) => ui.showFeedback(c, f, d));
     if (!res.skipped && res.correct !== undefined) fading.record(file, res.correct);
-    logger.log('comprehension_check', { file: logger.hashPath(file), probability: round(p), skipped: !!res.skipped, correct: res.correct ?? null });
+    logger.log('comprehension_check', {
+      file: logger.hashPath(file),
+      probability: round(p),
+      skipped: !!res.skipped,
+      correct: res.correct ?? null,
+      graderVerdict: res.graderVerdict ?? null,
+      disputed: res.disputed ?? false,
+    });
   };
 
   // 1. Plan gate: agree on a plan before code is written.
@@ -139,6 +160,16 @@ async function toolLoop(
 ): Promise<string> {
   for (let step = 0; step < MAX_STEPS; step++) {
     const res = await provider.chat(messages, tools);
+    // Some local models write a tool call as JSON in their text instead of using
+    // the tool-calling channel. Recover it rather than letting the model continue
+    // on invented assumptions.
+    if (res.toolCalls.length === 0 && res.content) {
+      const recovered = extractTextToolCall(res.content, tools.map((t) => t.name), step);
+      if (recovered) {
+        res.toolCalls = [recovered];
+        res.content = null;
+      }
+    }
     messages.push({ role: 'assistant', content: res.content, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}) });
     if (res.toolCalls.length === 0) return res.content ?? '';
 
@@ -172,6 +203,41 @@ async function toolLoop(
     }
   }
   return `Stopped after ${MAX_STEPS} steps without finishing. Try a narrower task.`;
+}
+
+/**
+ * Find the first `{"name": "<known tool>", "arguments": {...}}` object in model text.
+ * Returns it as a regular tool call, or null if there is none.
+ */
+export function extractTextToolCall(text: string, toolNames: string[], step = 0): ToolCall | null {
+  const re = /\{\s*"name"\s*:\s*"([a-z_]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!toolNames.includes(m[1])) continue;
+    // Walk forward to the matching closing brace, respecting strings.
+    let depth = 0;
+    let inString = false;
+    for (let i = m.index; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (ch === '\\') i++;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try {
+          const obj = JSON.parse(text.slice(m.index, i + 1));
+          const args = typeof obj.arguments === 'string' ? obj.arguments : JSON.stringify(obj.arguments ?? obj.parameters ?? {});
+          return { id: `text-call-${step}`, type: 'function', function: { name: obj.name, arguments: args } };
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function describeEdit(e: ProposedEdit): string {

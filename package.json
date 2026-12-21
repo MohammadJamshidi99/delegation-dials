@@ -42,7 +42,7 @@
       "properties": {
         "delegationDials.provider.baseUrl": {
           "type": "string",
-          "default": "http://localhost:11434/v1",
+          "default": "http://127.0.0.1:11434/v1",
           "description": "OpenAI-compatible endpoint. Default is a local Ollama server; use https://api.openai.com/v1 for OpenAI."
         },
         "delegationDials.provider.model": {

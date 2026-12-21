@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { AgentUI, runAgent } from '../src/agent/loop';
+import { AgentUI, extractTextToolCall, runAgent } from '../src/agent/loop';
 import { ChatMessage, ChatResult, LLMProvider, ToolDef } from '../src/agent/provider';
 import { ProposedEdit, WorkspaceAccess } from '../src/agent/tools';
 import { FadingTracker } from '../src/policy/fading';
@@ -46,8 +46,9 @@ class FakeUI implements AgentUI {
   async reviewPlan() { return { action: this.opts.plan ?? 'accept' } as any; }
   async reviewEdit() { return { accepted: this.opts.acceptEdits ?? true }; }
   async applyEdit(e: ProposedEdit) { this.applied.push(e); }
-  async askQuestion() { return undefined; }
-  async showFeedback() {}
+  async askQuestion(_q: string): Promise<string | undefined> { return undefined; }
+  disputeNext = false;
+  async showFeedback() { return this.disputeNext; }
 }
 
 function setup(level: Level, riskText = 'tidy up the helper') {
@@ -148,4 +149,72 @@ test('dwell tracker accumulates focused time per file', () => {
   d.focus('a.ts', 180_000);
   assert.equal(d.minutes('a.ts', 240_000), 3);
   assert.equal(d.minutes('b.ts', 240_000), 1);
+});
+
+test('a tool call written as text (as small local models do) is recovered and executed', async () => {
+  const { decision, logger, logFile, fading } = setup(0);
+  const ws = new MemoryWorkspace({ 'src/util.ts': 'export const x = 1;\n' });
+  const textCall =
+    'Let us look first.\n\n```json\n{"name": "read_file", "arguments": {"path": "src/util.ts"}}\n```\n\nLet\'s assume we find...';
+  const provider = new ScriptedProvider([
+    { content: textCall, toolCalls: [] },
+    { content: 'Line 1 defines x = 1.', toolCalls: [] },
+  ]);
+  const ui = new FakeUI();
+  for (let i = 0; i < 20; i++) fading.record('src/util.ts', true);
+  await runAgent('explain x', decision, 'src/util.ts', { provider, workspace: ws, ui, logger, fading });
+  assert.equal(ui.answers[0], 'Line 1 defines x = 1.', 'the invented continuation is discarded');
+  fs.unlinkSync(logFile);
+});
+
+test('extractTextToolCall: only known tools, handles braces inside strings', () => {
+  assert.equal(extractTextToolCall('{"name": "delete_everything", "arguments": {}}', ['read_file']), null);
+  assert.equal(extractTextToolCall('no tool here', ['read_file']), null);
+  const c = extractTextToolCall('x {"name":"search_text","arguments":{"query":"a { b } c"}} y', ['search_text'])!;
+  assert.equal(c.function.name, 'search_text');
+  assert.deepEqual(JSON.parse(c.function.arguments), { query: 'a { b } c' });
+});
+
+test('the open file is included in the first request so the agent does not have to guess', async () => {
+  const { decision, logger, logFile, fading } = setup(0);
+  const ws = new MemoryWorkspace({ 'src/auth/session.js': 'const SESSION_TTL_MS = 30 * 60 * 1000;\n' });
+  let firstUser = '';
+  const provider: LLMProvider = {
+    async chat(m) {
+      firstUser = firstUser || (m.find((x) => x.role === 'user')?.content ?? '');
+      return { content: 'ok', toolCalls: [] };
+    },
+  };
+  for (let i = 0; i < 20; i++) fading.record('src/auth/session.js', true);
+  await runAgent('make it expire', decision, 'src/auth/session.js', { provider, workspace: ws, ui: new FakeUI(), logger, fading });
+  assert.match(firstUser, /SESSION_TTL_MS = 30 \* 60 \* 1000/);
+  fs.unlinkSync(logFile);
+});
+
+test('a developer can dispute a wrong grading; their verdict counts and the dispute is logged', async () => {
+  const { decision, logger, logFile, fading } = setup(0);
+  const ws = new MemoryWorkspace({ 'src/s.js': 's.last = now(); if (now() - s.last > TTL) expire();\n' });
+  const provider = new ScriptedProvider([
+    { content: 'Move the update after the check.', toolCalls: [] },
+    { content: '{"question": "Does it expire?", "reference_answer": "Yes, after 30 minutes."}', toolCalls: [] },
+    { content: '{"correct": false, "feedback": "It never expires because last is set first."}', toolCalls: [] },
+  ]);
+  const ui = new FakeUI();
+  ui.askQuestion = async () => 'It never expires, the update happens before the check.';
+  ui.disputeNext = true;
+  // Force the check to happen: base rate 0.8, draw is random, so retry until asked.
+  const realRandom = Math.random;
+  Math.random = () => 0;
+  try {
+    const res = await runAgent('fix expiry', decision, 'src/s.js', { provider, workspace: ws, ui, logger, fading });
+    assert.equal(res.checksAsked, 1);
+  } finally {
+    Math.random = realRandom;
+  }
+  assert.equal(fading.accuracy(), 1, 'disputed "incorrect" counts as correct');
+  const event = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'comprehension_check');
+  assert.equal(event.graderVerdict, false);
+  assert.equal(event.disputed, true);
+  assert.equal(event.correct, true);
+  fs.unlinkSync(logFile);
 });

@@ -47,8 +47,9 @@ def main(paths):
         answered = [c for c in checks if not c.get("skipped")]
         if checks:
             correct = sum(bool(c.get("correct")) for c in answered)
+            disputed = sum(bool(c.get("disputed")) for c in answered)
             print(f"comprehension checks: {len(checks)} asked, {len(checks) - len(answered)} skipped, "
-                  f"{correct}/{len(answered)} correct")
+                  f"{correct}/{len(answered)} correct, {disputed} grading(s) disputed")
         print(f"'why' panel opened: {sum(e['type'] == 'why_opened' for e in events)}")
 
 
