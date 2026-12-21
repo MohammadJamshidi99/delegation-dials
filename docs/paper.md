@@ -1,6 +1,6 @@
 # Delegation Dials: Situational Scaffolding for Human–Agent Collaboration in Software Development
 
-**Mohammad Jamshidi** · Independent research prototype · December 2026
+**Mohammad Jamshidi** · Research prototype · 2026
 
 > **Status.** This document describes the design rationale and implementation of an
 > open-source prototype, the results of a structured design walkthrough by the author
