@@ -92,7 +92,7 @@ and [Ollama](https://ollama.com/download) (or an OpenAI-compatible API key).
 ollama pull qwen2.5-coder:7b      # any model with tool calling works
 git clone <this-repo> && cd delegation-dials
 npm install
-npm test                          # 14 tests, no model or editor needed
+npm test                          # 26 tests, no model or editor needed
 ```
 
 Open the folder in VS Code and press **F5**. In the new window, open a project and run
