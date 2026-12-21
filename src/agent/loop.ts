@@ -37,6 +37,13 @@ export interface AgentOutcome {
 const MAX_STEPS = 20;
 const MAX_TOOL_OUTPUT = 12000;
 const MAX_CONTEXT_FILE = 6000;
+const MAX_NUDGES = 2;
+
+/** True if a reply ends by announcing further work instead of summarising finished work. */
+export function announcesNextStep(text: string): boolean {
+  const tail = text.trim().split('\n').filter(Boolean).slice(-2).join(' ');
+  return /\b(let's|let us|next,? (we|i)|now (we|i) (need|will|can)|i will now|we need to (find|update|open|read|check|edit)|i'll (now )?(find|update|open|read|check|edit))\b/i.test(tail);
+}
 
 export async function runAgent(task: string, decision: Decision, contextFile: string | null, deps: AgentDeps): Promise<AgentOutcome> {
   const { provider, workspace, ui, logger, fading } = deps;
@@ -110,8 +117,9 @@ export async function runAgent(task: string, decision: Decision, contextFile: st
 
   // At levels 0-1 the developer implements; an agreed plan is already the deliverable.
   if (!decision.definition.allowWrite && agreedPlan !== null) {
-    await ui.showAnswer(`**Agreed plan. Over to you:**\n\n${agreedPlan}`);
-    if (contextFile) await check(contextFile, `Plan the developer will implement:\n${agreedPlan}`);
+    const shown = withholdLongCode(agreedPlan, decision.level, (n) => logger.log('code_withheld', { blocks: n, level: decision.level }));
+    await ui.showAnswer(`**Agreed plan. Over to you:**\n\n${shown}`);
+    if (contextFile) await check(contextFile, `Plan the developer will implement:\n${shown}`);
     logger.log('task_end', { ...outcome });
     return outcome;
   }
@@ -139,10 +147,15 @@ export async function runAgent(task: string, decision: Decision, contextFile: st
 
   ui.progress(`Working at level ${decision.level} (${decision.definition.name})…`);
   const final = await toolLoop(provider, workspace, messages, toolsFor(decision.definition.allowWrite), decision.definition.allowWrite ? onEdit : null, ui);
-  await ui.showAnswer(final);
+  // At levels 0-1 the developer writes the code. Long solutions are withheld by the
+  // extension itself, because small models do not reliably follow that instruction.
+  const shown = decision.definition.allowWrite
+    ? final
+    : withholdLongCode(final, decision.level, (n) => logger.log('code_withheld', { blocks: n, level: decision.level }));
+  await ui.showAnswer(shown);
 
   if (!decision.definition.allowWrite && contextFile) {
-    await check(contextFile, `Guidance the agent gave the developer:\n${final}`);
+    await check(contextFile, `Guidance the agent gave the developer:\n${shown}`);
   }
 
   logger.log('task_end', { ...outcome });
@@ -158,6 +171,7 @@ async function toolLoop(
   onEdit: ((args: any) => Promise<string>) | null,
   ui: AgentUI,
 ): Promise<string> {
+  let nudges = 0;
   for (let step = 0; step < MAX_STEPS; step++) {
     const res = await provider.chat(messages, tools);
     // Some local models write a tool call as JSON in their text instead of using
@@ -171,7 +185,20 @@ async function toolLoop(
       }
     }
     messages.push({ role: 'assistant', content: res.content, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}) });
-    if (res.toolCalls.length === 0) return res.content ?? '';
+    if (res.toolCalls.length === 0) {
+      // Small models often announce the next step ("Let's find the test file")
+      // and stop without doing it. Nudge them to act, at most twice.
+      if (onEdit && nudges < MAX_NUDGES && announcesNextStep(res.content ?? '')) {
+        nudges++;
+        ui.progress('↻ The agent announced a next step; asking it to carry it out…');
+        messages.push({
+          role: 'user',
+          content: 'Continue: carry out that step now by calling the tools. If the task is already complete, reply with a short summary of what changed.',
+        });
+        continue;
+      }
+      return res.content ?? '';
+    }
 
     for (const call of res.toolCalls) {
       let args: any = {};
@@ -238,6 +265,23 @@ export function extractTextToolCall(text: string, toolNames: string[], step = 0)
     }
   }
   return null;
+}
+
+/**
+ * Replace fenced code blocks longer than `maxLines` with a short note, so that at
+ * levels 0-1 the developer gets guidance rather than a finished solution.
+ * Calls `onWithheld` with the number of blocks withheld (only if any were).
+ */
+export function withholdLongCode(text: string, level: number, onWithheld?: (n: number) => void, maxLines = 8): string {
+  let withheld = 0;
+  const out = text.replace(/```([\w-]*)\n([\s\S]*?)```/g, (block, lang: string, body: string) => {
+    const lines = body.replace(/\n$/, '').split('\n').length;
+    if (lines <= maxLines) return block;
+    withheld++;
+    return `> 🔒 *A ${lines}-line ${lang || 'code'} solution was withheld at level ${level}: you implement this part. Use the steps above, ask for a hint, or raise the level from the status bar if you want the agent to write it.*`;
+  });
+  if (withheld > 0) onWithheld?.(withheld);
+  return out;
 }
 
 function describeEdit(e: ProposedEdit): string {

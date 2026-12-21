@@ -8,10 +8,14 @@ import { Policy } from './types';
  * should shrink as competence is demonstrated (cognitive apprenticeship) rather
  * than staying constant, which can slow experienced developers down
  * (expertise reversal effect).
+ *
+ * Accuracy is tracked per file: understanding one file is evidence of
+ * familiarity with that file, not with the whole codebase.
  */
 export class FadingTracker {
   private streaks = new Map<string, number>();
-  private history: boolean[] = [];
+  private perFile = new Map<string, boolean[]>();
+  private all: boolean[] = [];
 
   constructor(private policy: Policy, private window = 10) {}
 
@@ -30,13 +34,23 @@ export class FadingTracker {
     const s = this.streaks.get(file) ?? 0;
     if (correct) this.streaks.set(file, s + 1);
     else if (this.policy.fading.resetOnWrongAnswer) this.streaks.set(file, 0);
-    this.history.push(correct);
-    if (this.history.length > this.window) this.history.shift();
+
+    const h = this.perFile.get(file) ?? [];
+    h.push(correct);
+    if (h.length > this.window) h.shift();
+    this.perFile.set(file, h);
+
+    this.all.push(correct);
+    if (this.all.length > this.window) this.all.shift();
   }
 
-  /** Rolling accuracy used as a familiarity signal, or null before the first answer. */
-  accuracy(): number | null {
-    if (this.history.length === 0) return null;
-    return this.history.filter(Boolean).length / this.history.length;
+  /**
+   * Rolling accuracy used as a familiarity signal, or null before the first answer.
+   * With a file: accuracy on that file only. Without: across all files (for reporting).
+   */
+  accuracy(file?: string): number | null {
+    const h = file === undefined ? this.all : this.perFile.get(file) ?? [];
+    if (h.length === 0) return null;
+    return h.filter(Boolean).length / h.length;
   }
 }

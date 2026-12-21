@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { AgentUI, extractTextToolCall, runAgent } from '../src/agent/loop';
+import { AgentUI, announcesNextStep, extractTextToolCall, runAgent, withholdLongCode } from '../src/agent/loop';
 import { ChatMessage, ChatResult, LLMProvider, ToolDef } from '../src/agent/provider';
 import { ProposedEdit, WorkspaceAccess } from '../src/agent/tools';
 import { FadingTracker } from '../src/policy/fading';
@@ -217,4 +217,76 @@ test('a developer can dispute a wrong grading; their verdict counts and the disp
   assert.equal(event.disputed, true);
   assert.equal(event.correct, true);
   fs.unlinkSync(logFile);
+});
+
+test('levels 0-1: long code blocks are withheld by the extension, short snippets stay', async () => {
+  const long = '```javascript\n' + Array.from({ length: 20 }, (_, i) => `line${i};`).join('\n') + '\n```';
+  const short = '```js\nif (!s) return null;\n```';
+  let count = 0;
+  const out = withholdLongCode(`Steps...\n${short}\n${long}\nDone.`, 1, (n) => (count = n));
+  assert.ok(out.includes('if (!s) return null;'), 'short snippet kept');
+  assert.ok(!out.includes('line19;'), 'long block removed');
+  assert.match(out, /20-line javascript solution was withheld at level 1/);
+  assert.equal(count, 1);
+
+  // End to end: at level 0 the developer never sees the long block.
+  const { decision, logger, logFile, fading } = setup(0);
+  const provider = new ScriptedProvider([{ content: `Do this:\n${long}`, toolCalls: [] }]);
+  const ui = new FakeUI();
+  for (let i = 0; i < 20; i++) fading.record('src/util.ts', true);
+  await runAgent('t', decision, 'src/util.ts', { provider, workspace: new MemoryWorkspace({ 'src/util.ts': 'x' }), ui, logger, fading });
+  assert.ok(!ui.answers[0].includes('line19;'));
+  assert.ok(fs.readFileSync(logFile, 'utf8').includes('"type":"code_withheld"'));
+  fs.unlinkSync(logFile);
+});
+
+test('level 2+: code is shown in full', async () => {
+  const long = '```js\n' + Array.from({ length: 20 }, (_, i) => `l${i};`).join('\n') + '\n```';
+  const { decision, logger, logFile, fading } = setup(2);
+  const provider = new ScriptedProvider([{ content: long, toolCalls: [] }]);
+  const ui = new FakeUI();
+  await runAgent('t', decision, null, { provider, workspace: new MemoryWorkspace({}), ui, logger, fading });
+  assert.ok(ui.answers[0].includes('l19;'));
+  fs.unlinkSync(logFile);
+});
+
+test('edits match despite Windows line endings and indentation drift, and keep CRLF', async () => {
+  const { prepareEdit } = await import('../src/agent/tools');
+  const ws = new MemoryWorkspace({ 'f.js': 'function slugify(t) {\r\n  return t;\r\n}\r\n' });
+  const e = await prepareEdit(ws, { path: 'f.js', old_text: 'function slugify(t) {\n    return t;\n}', new_text: 'function toSlug(t) {\n  return t;\n}', rationale: 'r' });
+  assert.notEqual(typeof e, 'string', String(e));
+  assert.equal((e as any).after, 'function toSlug(t) {\r\n  return t;\r\n}\r\n');
+  const miss = await prepareEdit(ws, { path: 'f.js', old_text: 'nope', new_text: 'x' });
+  assert.equal(typeof miss, 'string');
+});
+
+test('an agent that announces its next step and stops is nudged to carry it out', async () => {
+  const { decision, logger, logFile, fading } = setup(2);
+  const ws = new MemoryWorkspace({ 'src/f.js': 'function slugify() {}\n', 'src/f.test.js': 'slugify();\n' });
+  const provider = new ScriptedProvider([
+    { content: null, toolCalls: [call('propose_edit', { path: 'src/f.js', old_text: 'slugify', new_text: 'toSlug', rationale: 'rename' }, 'a')] },
+    { content: "Next, we need to update the test. Let's find the test file.", toolCalls: [] },
+    { content: null, toolCalls: [call('propose_edit', { path: 'src/f.test.js', old_text: 'slugify', new_text: 'toSlug', rationale: 'test' }, 'b')] },
+    { content: 'Renamed slugify to toSlug in the code and its test.', toolCalls: [] },
+  ]);
+  const ui = new FakeUI({ acceptEdits: true });
+  for (const f of ['src/f.js', 'src/f.test.js']) for (let i = 0; i < 20; i++) fading.record(f, true);
+  const res = await runAgent('rename', decision, 'src/f.js', { provider, workspace: ws, ui, logger, fading });
+  assert.equal(res.editsApplied, 2);
+  assert.match(ui.answers[0], /Renamed/);
+  fs.unlinkSync(logFile);
+});
+
+test('announcesNextStep: detects announcements, ignores summaries', () => {
+  assert.equal(announcesNextStep("Let's find the test file for format.js."), true);
+  assert.equal(announcesNextStep('Next, we need to update the test.'), true);
+  assert.equal(announcesNextStep('Renamed slugify to toSlug and updated the test.'), false);
+});
+
+test('an edit that changes nothing is rejected before review', async () => {
+  const { prepareEdit } = await import('../src/agent/tools');
+  const ws = new MemoryWorkspace({ 'f.js': 'function slugify(t) {}\n' });
+  const e = await prepareEdit(ws, { path: 'f.js', old_text: 'function slugify(t) {}', new_text: 'function slugify(t) {}', rationale: 'rename' });
+  assert.equal(typeof e, 'string');
+  assert.match(e as string, /changes nothing/);
 });

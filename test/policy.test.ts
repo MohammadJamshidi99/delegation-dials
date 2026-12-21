@@ -90,3 +90,23 @@ test('workspace override file is merged over defaults', () => {
   assert.equal(decide(owner, highRisk, p).level, 1);
   fs.unlinkSync(tmp);
 });
+
+test('comprehension accuracy is per file: understanding one file says nothing about another', () => {
+  const t = new FadingTracker(policy);
+  t.record('src/auth/session.js', true);
+  assert.equal(t.accuracy('src/auth/session.js'), 1);
+  assert.equal(t.accuracy('src/orders/cart.js'), null, 'no evidence for an untouched file');
+  const d = decide({ authorshipShare: 0, recentCommits: 0, dwellMinutes: 0, comprehensionAccuracy: t.accuracy('src/orders/cart.js') }, lowRisk, policy);
+  assert.equal(d.level, 0, 'untouched colleague file stays at level 0');
+});
+
+test('comprehension accuracy is tracked per file: understanding one file says nothing about another', () => {
+  const t = new FadingTracker(policy);
+  t.record('src/auth/session.js', true);
+  t.record('src/auth/session.js', true);
+  assert.equal(t.accuracy('src/auth/session.js'), 1);
+  assert.equal(t.accuracy('src/orders/cart.js'), null, 'unseen file has no evidence');
+  const cart = decide({ authorshipShare: 0, recentCommits: 0, dwellMinutes: 0, comprehensionAccuracy: t.accuracy('src/orders/cart.js') },
+    { paths: ['src/orders/cart.js'], taskText: 'add validation', estimatedFiles: 1, hasTests: true }, policy);
+  assert.equal(cart.level, 0, 'no leak from session.js into cart.js');
+});

@@ -74,7 +74,7 @@ export function activate(context: vscode.ExtensionContext): void {
         authorshipShare: file ? await authorshipShare(root, file) : null,
         recentCommits: file ? await recentCommits(root, file) : 0,
         dwellMinutes: file ? dwell.minutes(file) : 0,
-        comprehensionAccuracy: fading.accuracy(),
+        comprehensionAccuracy: file ? fading.accuracy(file) : null,
       },
       {
         paths,
@@ -105,7 +105,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeActiveTextEditor(() => {
       // Only real code files change dwell time and the dial.
       if (currentWorkspaceFile() === null) return;
-      dwell.focus(activeRelPath());
+      // Waiting for the agent is not familiarity: dwell only counts while no task runs.
+      dwell.focus(running ? null : activeRelPath());
       scheduleRefresh();
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -145,7 +146,13 @@ export function activate(context: vscode.ExtensionContext): void {
       const baseUrl = cfg().get<string>('provider.baseUrl', 'http://127.0.0.1:11434/v1');
       const model = cfg().get<string>('provider.model', 'qwen2.5-coder:7b');
       const apiKey = await context.secrets.get(SECRET_KEY);
-      const provider = new OpenAICompatibleProvider(baseUrl, model, apiKey);
+      const provider = new OpenAICompatibleProvider(
+        baseUrl,
+        model,
+        apiKey,
+        cfg().get<number>('provider.timeoutSeconds', 300) * 1000,
+        cfg().get<number>('provider.maxTokens', 1200),
+      );
       currentProvider = provider;
       const ui = new VSCodeAgentUI(out, ws, proposed);
 
@@ -154,6 +161,7 @@ export function activate(context: vscode.ExtensionContext): void {
       decision.reasons.forEach((r) => out.appendLine(`  · ${r}`));
 
       running = true;
+      dwell.focus(null); // pause dwell time while the agent works
       out.appendLine(`Model: ${model} at ${baseUrl}`);
       try {
         await vscode.window.withProgress(
@@ -188,6 +196,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (message !== 'Cancelled.') vscode.window.showErrorMessage(`Delegation Dials: ${message}`);
       } finally {
         running = false;
+        dwell.focus(activeRelPath()); // resume dwell time
         void refresh();
       }
     }),

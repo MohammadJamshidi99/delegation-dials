@@ -49,7 +49,14 @@ export class OpenAICompatibleProvider implements LLMProvider {
   /**
    * @param timeoutMs per request. Local models on CPU can be slow, so the default is generous.
    */
-  constructor(private baseUrl: string, private model: string, private apiKey?: string, private timeoutMs = 300_000) {
+  constructor(
+    private baseUrl: string,
+    private model: string,
+    private apiKey?: string,
+    private timeoutMs = 300_000,
+    /** Upper bound on the length of each reply; shorter replies are much faster on local hardware. */
+    private maxTokens = 1200,
+  ) {
     // On Windows, Node may resolve "localhost" to IPv6 (::1) while Ollama listens on 127.0.0.1 only.
     this.baseUrl = baseUrl.replace('://localhost', '://127.0.0.1').replace(/\/$/, '');
   }
@@ -62,7 +69,11 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   async chat(messages: ChatMessage[], tools?: ToolDef[]): Promise<ChatResult> {
     if (this.cancelled) throw new Error('Cancelled.');
-    const body: Record<string, unknown> = { model: this.model, messages, temperature: 0.2 };
+    const body: Record<string, unknown> = { model: this.model, messages, max_tokens: this.maxTokens };
+    // A low temperature makes small local models more consistent. Anthropic's
+    // OpenAI-compatible endpoint rejects temperatures below 1 on recent models,
+    // so it is only sent to other endpoints.
+    if (!/anthropic\.com/i.test(this.baseUrl)) body.temperature = 0.2;
     if (tools && tools.length > 0) {
       body.tools = tools.map((t) => ({ type: 'function', function: t }));
     }
