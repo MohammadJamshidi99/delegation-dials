@@ -2,7 +2,7 @@
   "name": "delegation-dials",
   "displayName": "Delegation Dials",
   "description": "A research prototype of a coding agent that adjusts how much it does, and how much it explains, to the developer's familiarity with the code and the risk of the task.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.90.0"
@@ -64,6 +64,7 @@
     }
   },
   "scripts": {
+    "vscode:prepublish": "npm run build",
     "build": "tsc -p .",
     "watch": "tsc -watch -p .",
     "test": "npm run build && node --test out/test/*.test.js",

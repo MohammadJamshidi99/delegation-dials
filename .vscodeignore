@@ -6,3 +6,4 @@ out/test/**
 docs/**
 tsconfig.json
 study/**
+scripts/**

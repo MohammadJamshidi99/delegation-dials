@@ -7,6 +7,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)
 ![VS Code](https://img.shields.io/badge/VS%20Code-extension-007acc)
 ![Status](https://img.shields.io/badge/status-research%20prototype-orange)
+[![Release](https://img.shields.io/github/v/release/MohammadJamshidi99/delegation-dials)](https://github.com/MohammadJamshidi99/delegation-dials/releases)
 
 **Situational scaffolding for human–agent collaboration in software development**
 
