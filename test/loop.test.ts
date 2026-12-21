@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { AgentUI, runAgent } from '../src/agent/loop';
+import { ChatMessage, ChatResult, LLMProvider, ToolDef } from '../src/agent/provider';
+import { ProposedEdit, WorkspaceAccess } from '../src/agent/tools';
+import { FadingTracker } from '../src/policy/fading';
+import { loadPolicy } from '../src/policy/loadPolicy';
+import { decide } from '../src/policy/policy';
+import { Level } from '../src/policy/types';
+import { estimateFiles, hasTestsNear, mentionedPaths } from '../src/signals/risk';
+import { DwellTracker } from '../src/signals/familiarity';
+import { EventLogger } from '../src/telemetry/logger';
+
+const policy = loadPolicy(path.join(__dirname, '..', '..', 'policy', 'default-policy.yaml'));
+
+/** Replays a fixed script of model replies and records what tools were offered. */
+class ScriptedProvider implements LLMProvider {
+  offered: string[][] = [];
+  constructor(private script: ChatResult[]) {}
+  async chat(_m: ChatMessage[], tools?: ToolDef[]): Promise<ChatResult> {
+    this.offered.push((tools ?? []).map((t) => t.name));
+    const next = this.script.shift();
+    if (!next) throw new Error('script exhausted');
+    return next;
+  }
+}
+
+const call = (name: string, args: object, id = name) => ({ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } });
+
+class MemoryWorkspace implements WorkspaceAccess {
+  constructor(public files: Record<string, string>) {}
+  async listFiles() { return Object.keys(this.files); }
+  async readFile(p: string) { return this.files[p] ?? null; }
+  async searchText() { return []; }
+}
+
+class FakeUI implements AgentUI {
+  answers: string[] = [];
+  applied: ProposedEdit[] = [];
+  constructor(private opts: { acceptEdits?: boolean; plan?: 'accept' | 'cancel' } = {}) {}
+  progress() {}
+  async showAnswer(md: string) { this.answers.push(md); }
+  async reviewPlan() { return { action: this.opts.plan ?? 'accept' } as any; }
+  async reviewEdit() { return { accepted: this.opts.acceptEdits ?? true }; }
+  async applyEdit(e: ProposedEdit) { this.applied.push(e); }
+  async askQuestion() { return undefined; }
+  async showFeedback() {}
+}
+
+function setup(level: Level, riskText = 'tidy up the helper') {
+  const decision = decide(
+    { authorshipShare: 0.5, recentCommits: 3, dwellMinutes: 5, comprehensionAccuracy: null },
+    { paths: ['src/util.ts'], taskText: riskText, estimatedFiles: 1, hasTests: true },
+    policy,
+    level,
+  );
+  const logFile = path.join(os.tmpdir(), `dd-log-${process.pid}-${Math.random()}.jsonl`);
+  const logger = new EventLogger(logFile, 'P00', true, 'salt');
+  return { decision, logger, logFile, fading: new FadingTracker(policy) };
+}
+
+test('level 2: edit is reviewed, accepted, applied and logged without leaking the path', async () => {
+  const { decision, logger, logFile, fading } = setup(2);
+  const ws = new MemoryWorkspace({ 'src/util.ts': 'export const x = 1;\n' });
+  const provider = new ScriptedProvider([
+    { content: null, toolCalls: [call('read_file', { path: 'src/util.ts' })] },
+    { content: null, toolCalls: [call('propose_edit', { path: 'src/util.ts', old_text: 'x = 1', new_text: 'x = 2', rationale: 'bump' })] },
+    { content: 'Changed x to 2.', toolCalls: [] },
+  ]);
+  const ui = new FakeUI({ acceptEdits: true });
+  // Base check probability at level 2 is 0.25; force "no check" by giving perfect fading streak.
+  for (let i = 0; i < 20; i++) fading.record('src/util.ts', true);
+
+  const res = await runAgent('bump x', decision, 'src/util.ts', { provider, workspace: ws, ui, logger, fading });
+
+  assert.equal(res.editsApplied, 1);
+  assert.equal(ui.applied[0].after, 'export const x = 2;\n');
+  assert.ok(provider.offered[0].includes('propose_edit'));
+  const log = fs.readFileSync(logFile, 'utf8');
+  assert.ok(log.includes('"type":"edit_reviewed"'));
+  assert.ok(!log.includes('src/util.ts'), 'paths must be hashed in the log');
+  fs.unlinkSync(logFile);
+});
+
+test('level 0: the write tool is not even offered, and a forced call is refused', async () => {
+  const { decision, logger, logFile, fading } = setup(0);
+  const ws = new MemoryWorkspace({ 'src/util.ts': 'export const x = 1;\n' });
+  const provider = new ScriptedProvider([
+    { content: null, toolCalls: [call('propose_edit', { path: 'src/util.ts', old_text: 'x = 1', new_text: 'x = 2', rationale: '' })] },
+    { content: 'You could change the constant on line 1.', toolCalls: [] },
+  ]);
+  const ui = new FakeUI();
+  for (let i = 0; i < 20; i++) fading.record('src/util.ts', true);
+
+  const res = await runAgent('bump x', decision, 'src/util.ts', { provider, workspace: ws, ui, logger, fading });
+
+  assert.equal(res.editsApplied, 0);
+  assert.equal(ui.applied.length, 0);
+  assert.ok(!provider.offered[0].includes('propose_edit'));
+  assert.match(ui.answers[0], /line 1/);
+  fs.unlinkSync(logFile);
+});
+
+test('rejected plan cancels the task before any code is written', async () => {
+  const { decision, logger, logFile, fading } = setup(2, 'migrate the password table and delete old tokens');
+  assert.equal(decision.planGate, true);
+  const provider = new ScriptedProvider([{ content: '1. Write migration\n2. Delete tokens', toolCalls: [] }]);
+  const ui = new FakeUI({ plan: 'cancel' });
+
+  const res = await runAgent('migrate', decision, 'src/util.ts', { provider, workspace: new MemoryWorkspace({}), ui, logger, fading });
+
+  assert.equal(res.status, 'cancelled');
+  assert.equal(ui.applied.length, 0);
+  fs.unlinkSync(logFile);
+});
+
+test('invalid edits are returned to the model as errors, not applied', async () => {
+  const { decision, logger, logFile, fading } = setup(3);
+  const ws = new MemoryWorkspace({ 'a.ts': 'foo\nfoo\n' });
+  const provider = new ScriptedProvider([
+    { content: null, toolCalls: [call('propose_edit', { path: 'a.ts', old_text: 'foo', new_text: 'bar', rationale: '' })] },
+    { content: 'Could not apply.', toolCalls: [] },
+  ]);
+  const ui = new FakeUI();
+  const res = await runAgent('rename foo', decision, null, { provider, workspace: ws, ui, logger, fading });
+  assert.equal(res.editsApplied, 0);
+  fs.unlinkSync(logFile);
+});
+
+test('risk heuristics: tests nearby, file estimate, mentioned paths', async () => {
+  const existing = new Set(['src/user.test.ts', 'tests/test_models.py']);
+  const exists = async (p: string) => existing.has(p);
+  assert.equal(await hasTestsNear('src/user.ts', exists), true);
+  assert.equal(await hasTestsNear('app/models.py', exists), true);
+  assert.equal(await hasTestsNear('src/order.ts', exists), false);
+  assert.equal(estimateFiles('fix the typo'), 1);
+  assert.equal(estimateFiles('rename the util across the project'), 4);
+  assert.deepEqual(mentionedPaths('update src/a.ts and lib/b.py'), ['src/a.ts', 'lib/b.py']);
+});
+
+test('dwell tracker accumulates focused time per file', () => {
+  const d = new DwellTracker();
+  d.focus('a.ts', 0);
+  d.focus('b.ts', 120_000);
+  d.focus('a.ts', 180_000);
+  assert.equal(d.minutes('a.ts', 240_000), 3);
+  assert.equal(d.minutes('b.ts', 240_000), 1);
+});

@@ -1,0 +1,83 @@
+# Delegation Dials: default interaction policy
+#
+# This file is the whole decision logic in readable form. Anyone can see why
+# the agent behaves the way it does, and a workspace can override any value by
+# placing its own copy at .delegation-dials/policy.yaml.
+
+# How familiarity (0..1) is estimated from observable signals.
+# Weights are normalised, so only their ratios matter.
+familiarity:
+  weights:
+    authorship: 0.35      # share of lines in the file last written by this developer (git blame)
+    recentActivity: 0.25  # own commits touching the file in the last 90 days
+    dwell: 0.15           # time spent with the file open in this session
+    comprehension: 0.25   # rolling accuracy on comprehension checkpoints
+  saturation:
+    recentCommits: 10     # this many commits counts as fully active
+    dwellMinutes: 20      # this much time counts as fully oriented
+
+# How task risk (0..1) is estimated.
+risk:
+  sensitivePaths:         # regular expressions, matched against workspace-relative paths
+    - "(^|/)auth"
+    - "(^|/)security"
+    - "payment|billing"
+    - "migration"
+    - "(^|/)\\.github/workflows"
+    - "(^|/)(infra|deploy|terraform)"
+  sensitiveTaskWords:
+    - delete
+    - drop
+    - migrate
+    - password
+    - token
+    - secret
+    - permission
+    - encrypt
+  weights:
+    sensitivePath: 0.40
+    taskWords: 0.35       # a risky task is risky even in an innocent-looking file
+    scope: 0.10           # how many files the task is likely to touch
+    noTests: 0.15         # no tests next to the code
+  scopeSaturationFiles: 5
+  thresholds:
+    medium: 0.35
+    high: 0.65
+
+# Familiarity bands that map to a base delegation level.
+#   familiarity <  b[0]          -> level 0
+#   b[0] <= familiarity < b[1]   -> level 1
+#   b[1] <= familiarity < b[2]   -> level 2
+#   familiarity >= b[2]          -> level 3
+levels:
+  bands: [0.25, 0.5, 0.75]
+  maxLevelAtHighRisk: 2   # high risk never runs fully autonomous
+
+# What each level means for the agent's behaviour.
+levelDefinitions:
+  0:
+    name: Suggest
+    allowWrite: false
+    explanation: full
+    comprehensionCheckBase: 0.8
+  1:
+    name: Plan, you implement
+    allowWrite: false
+    explanation: medium
+    comprehensionCheckBase: 0.5
+  2:
+    name: Edit with review
+    allowWrite: true
+    explanation: short
+    comprehensionCheckBase: 0.25
+  3:
+    name: Autonomous
+    allowWrite: true
+    explanation: summary
+    comprehensionCheckBase: 0.0
+
+# Scaffolding fading: each correct answer in a file multiplies the chance of
+# another comprehension check in that file by this factor.
+fading:
+  decay: 0.5
+  resetOnWrongAnswer: true

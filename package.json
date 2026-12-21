@@ -1,0 +1,80 @@
+{
+  "name": "delegation-dials",
+  "displayName": "Delegation Dials",
+  "description": "A research prototype of a coding agent that adjusts how much it does, and how much it explains, to the developer's familiarity with the code and the risk of the task.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "delegationDials.runTask",
+        "title": "Delegation Dials: Give the agent a task"
+      },
+      {
+        "command": "delegationDials.setLevel",
+        "title": "Delegation Dials: Set delegation level (override)"
+      },
+      {
+        "command": "delegationDials.why",
+        "title": "Delegation Dials: Why this level?"
+      },
+      {
+        "command": "delegationDials.setApiKey",
+        "title": "Delegation Dials: Set API key"
+      },
+      {
+        "command": "delegationDials.openLog",
+        "title": "Delegation Dials: Open research log"
+      }
+    ],
+    "configuration": {
+      "title": "Delegation Dials",
+      "properties": {
+        "delegationDials.provider.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:11434/v1",
+          "description": "OpenAI-compatible endpoint. Default is a local Ollama server; use https://api.openai.com/v1 for OpenAI."
+        },
+        "delegationDials.provider.model": {
+          "type": "string",
+          "default": "qwen2.5-coder:7b",
+          "description": "Model name at the endpoint. It must support tool calling."
+        },
+        "delegationDials.telemetry.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Write anonymized interaction events to a local JSONL file (never sent anywhere)."
+        },
+        "delegationDials.telemetry.participantId": {
+          "type": "string",
+          "default": "",
+          "description": "Pseudonymous participant ID for study sessions (e.g. P03)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "npm run build && node --test out/test/*.test.js",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.5.0"
+  }
+}
