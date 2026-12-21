@@ -4,6 +4,7 @@
   "description": "A research prototype of a coding agent that adjusts how much it does, and how much it explains, to the developer's familiarity with the code and the risk of the task.",
   "version": "0.2.0",
   "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/MohammadJamshidi99/delegation-dials" },
   "engines": {
     "vscode": "^1.90.0"
   },
