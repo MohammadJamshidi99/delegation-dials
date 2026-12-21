@@ -283,6 +283,7 @@ interview on control and trust.
   they should be calibrated with data.
 - **Small local models** call tools less reliably than large hosted models, which can
   confound interaction quality with model quality.
+- **Local small models complete multi-step tasks unreliably.** In a design walkthrough with qwen2.5-coder:7b, the agent repeatedly announced steps without executing them, proposed edits that changed nothing, and did not complete a two-file rename, despite added safeguards (tolerant edit matching, nudges after announced steps, rejection of no-op edits). The same walkthrough showed self-grading failures in which the model defended its own flawed code (see `docs/walkthrough.md`). The policy and interaction design are independent of the model, but its usefulness in practice depends on the agent's reliability.
 
 ---
 
