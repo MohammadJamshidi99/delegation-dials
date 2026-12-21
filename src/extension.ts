@@ -50,10 +50,19 @@ export function activate(context: vscode.ExtensionContext): void {
   let lastDecision: Decision | null = null;
   let running = false;
 
-  const activeRelPath = (): string | null => {
+  // The last workspace code file the developer focused. Focusing the Output panel,
+  // a diff view or a settings page should not blank the dial, so those are ignored.
+  let lastFile: string | null = null;
+  const currentWorkspaceFile = (): string | null => {
     const doc = vscode.window.activeTextEditor?.document;
-    if (!doc || doc.uri.scheme !== 'file' || !doc.uri.fsPath.startsWith(root)) return null;
+    if (!doc || doc.uri.scheme !== 'file') return null;
+    if (!doc.uri.fsPath.toLowerCase().startsWith(root.toLowerCase())) return null;
     return ws.relative(doc.uri);
+  };
+  const activeRelPath = (): string | null => {
+    const f = currentWorkspaceFile();
+    if (f) lastFile = f;
+    return lastFile;
   };
 
   const computeDecision = async (taskText: string): Promise<{ decision: Decision; file: string | null }> => {
@@ -93,6 +102,8 @@ export function activate(context: vscode.ExtensionContext): void {
   dwell.focus(activeRelPath());
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(() => {
+      // Only real code files change dwell time and the dial.
+      if (currentWorkspaceFile() === null) return;
       dwell.focus(activeRelPath());
       scheduleRefresh();
     }),
