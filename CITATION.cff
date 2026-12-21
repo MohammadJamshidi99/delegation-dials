@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use or refer to this prototype, please cite it as below."
+title: "Delegation Dials: Situational Scaffolding for Human–Agent Collaboration in Software Development"
+type: software
+authors:
+  - family-names: Jamshidi
+    given-names: Mohammad
+version: 0.1.0
+date-released: 2026-12-21
+license: MIT
+repository-code: "https://github.com/MohammadJamshidi99/delegation-dials"
+abstract: >-
+  A research prototype of a VS Code coding agent that adjusts its autonomy and
+  explanation depth to the developer's familiarity with the code at hand and to
+  the risk of the task. Delegation levels are enforced by gating the agent's
+  capabilities, adaptations are visible and overridable, and comprehension
+  checkpoints fade as the developer demonstrates understanding.
+keywords:
+  - coding agents
+  - human-AI interaction
+  - human-centered AI
+  - adaptive user interfaces
+  - software engineering
+  - scaffolding
+  - expertise reversal effect
+  - levels of automation

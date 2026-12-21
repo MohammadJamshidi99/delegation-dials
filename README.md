@@ -1,4 +1,12 @@
+![Delegation Dials](docs/social-preview.png)
+
 # Delegation Dials
+
+[![CI](https://github.com/MohammadJamshidi99/delegation-dials/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammadJamshidi99/delegation-dials/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)
+![VS Code](https://img.shields.io/badge/VS%20Code-extension-007acc)
+![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 
 **Situational scaffolding for human–agent collaboration in software development**
 
@@ -139,7 +147,7 @@ Cynthia et al. (2026), Prather et al. (2023). Full references in the
 
 ```bibtex
 @software{delegation_dials_2026,
-  author = {[Your Name]},
+  author = {[Mohammad Jamshidi]},
   title  = {Delegation Dials: Situational Scaffolding for Human--Agent Collaboration in Software Development},
   year   = {2026},
   url    = {https://github.com/<you>/delegation-dials}
