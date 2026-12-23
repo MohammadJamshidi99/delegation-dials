@@ -129,11 +129,15 @@ without an editor or a real model.
 
 ## Status and limitations
 
-Working prototype; **no user evaluation yet**. The study is planned in
+Working prototype (v0.2.0), demonstrated in a structured
+[design walkthrough](docs/walkthrough.md); **no user evaluation yet**. The formative study is
+designed in [Section 4.5 of the write-up](docs/paper.md#45-evaluation-design) and detailed in
 [`study/protocol.md`](study/protocol.md). Main limitations: familiarity and risk are
 approximated by simple, transparent heuristics; weights are initial guesses meant to be
-calibrated; comprehension questions are generated and graded by the model; small local models
-are less reliable at tool calling. Details in [Section 7 of the write-up](docs/paper.md#7-limitations).
+calibrated with study data; comprehension questions are generated and graded by the model,
+which in the walkthrough misjudged answers about its own flawed code (hence contestable
+grading); and small local models complete multi-step edits unreliably. Details in
+[Section 8 of the write-up](docs/paper.md#8-limitations).
 
 ## Related ideas
 

@@ -1,6 +1,6 @@
 # Formative Study Protocol (planned)
 
-Status: **planned, not yet conducted.** This protocol supports Section 6 of
+Status: **planned, not yet conducted.** This protocol details the evaluation design in Section 4.5 of
 [`docs/paper.md`](../docs/paper.md).
 
 ## Goal
@@ -35,16 +35,16 @@ A small, unfamiliar web backend (~1–2k lines) with a test suite.
 
 Both tasks: about 20 minutes, verifiable by provided tests.
 
-## Procedure (≈ 75 min)
+## Procedure (≈ 77 min)
 
 | Step | Time |
 |---|---|
 | Consent, background questionnaire (experience, AI tool use) | 5 min |
 | Short tour of the extension (dial, Why panel, override) | 5 min |
 | Task in condition 1 (think aloud) | 20 min |
-| Comprehension quiz on accepted code (5 questions) + NASA-TLX | 7 min |
+| Comprehension quiz on accepted code (5 questions) + NASA-TLX + ownership items | 8 min |
 | Task in condition 2 (think aloud) | 20 min |
-| Comprehension quiz + NASA-TLX | 7 min |
+| Comprehension quiz + NASA-TLX + ownership items | 8 min |
 | SUS (adaptive condition) + interview | 10 min |
 
 ## Measures
@@ -55,6 +55,7 @@ Both tasks: about 20 minutes, verifiable by provided tests.
 | Task time, completion, correctness | Screen recording, provided tests |
 | Overrides, plan-gate decisions, edit acceptance, check answers | Extension log (JSONL) |
 | Perceived workload | Raw NASA-TLX |
+| Ownership | Adapted psychological ownership items (Van Dyne & Pierce, 2004), e.g. "I feel this code is mine", "I could defend this code in a code review" (7-point scale), after each task |
 | Usability | System Usability Scale (SUS) |
 | Control, trust, interruption | Interview |
 
